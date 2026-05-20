@@ -20,6 +20,7 @@ const (
 	realtimeCallsURL          = "https://api.openai.com/v1/realtime/calls"
 	defaultRealtimeModel      = "gpt-realtime-2"
 	defaultReasoningEffort    = "low"
+	activeResponseErrorCode   = "conversation_already_has_active_response"
 	realtimeEventChannelLabel = "oai-events"
 	realtimeInputTrackID      = "kanban-realtime:mixed-audio"
 	realtimeInputStreamID     = "kanban-realtime-input"
@@ -91,6 +92,7 @@ type kanbanBoardApp struct {
 	inputTrack *webrtc.TrackLocalStaticSample
 	inputEnc   *opusEncoder
 	connected  bool
+	status     string
 	closeOnce  sync.Once
 }
 
@@ -98,37 +100,37 @@ var initialKanbanBoardCards = []kanbanCard{
 	{
 		ID:     "card-002",
 		Status: kanbanStatusBacklog,
-		Title:  "Add RTP Retransmission Buffer",
-		Notes:  "Keep recent RTP packets available for NACK-driven retransmission without unbounded memory growth.",
-		Tags:   []string{"webrtc", "rtp", "nack"},
+		Title:  "議事録共有の自動化",
+		Notes:  "会議終了後に要点とアクションアイテムを共有できるようにする。",
+		Tags:   []string{"議事録", "自動化"},
 	},
 	{
 		ID:     "card-003",
 		Status: kanbanStatusBacklog,
-		Title:  "Implement ICE Restart Handling",
-		Notes:  "Support renegotiation paths that refresh ICE credentials and reconnect peers after network changes.",
-		Tags:   []string{"webrtc", "ice", "signaling"},
+		Title:  "顧客デモ環境の準備",
+		Notes:  "日本語の音声デモを安定して見せられるよう、接続確認と画面共有の段取りを整える。",
+		Tags:   []string{"デモ", "日本語"},
 	},
 	{
 		ID:     "card-004",
 		Status: kanbanStatusBacklog,
-		Title:  "Harden DTLS/SRTP Cleanup",
-		Notes:  "Ensure failed and closed peer connections release transports, tracks, and SRTP state promptly.",
-		Tags:   []string{"webrtc", "dtls", "srtp"},
+		Title:  "音声認識の精度確認",
+		Notes:  "日本語の会議発話でタスク移動やブロック登録が正しく反映されるか検証する。",
+		Tags:   []string{"音声認識", "検証"},
 	},
 	{
 		ID:     "card-005",
 		Status: kanbanStatusBacklog,
-		Title:  "Add Simulcast Forwarding Controls",
-		Notes:  "Choose forwarded RTP layers per subscriber so the server can adapt streams to bandwidth and viewport size.",
-		Tags:   []string{"webrtc", "simulcast", "bandwidth"},
+		Title:  "Docker配布手順の整備",
+		Notes:  "Ubuntuベースのコンテナで起動できるよう、ビルド手順と環境変数を整理する。",
+		Tags:   []string{"Docker", "Ubuntu"},
 	},
 	{
 		ID:     "card-001",
 		Status: kanbanStatusBacklog,
-		Title:  "Finish RTP HEVC Packetizer",
-		Notes:  "Complete HEVC payload fragmentation, aggregation, and marker-bit handling for outbound RTP streams.",
-		Tags:   []string{"webrtc", "rtp", "hevc"},
+		Title:  "会議中のアクションアイテム整理",
+		Notes:  "発話から担当作業、ブロッカー、完了報告を拾い、ボードに反映する流れを確認する。",
+		Tags:   []string{"会議", "タスク管理"},
 	},
 }
 
@@ -138,12 +140,14 @@ func newKanbanBoardApp() *kanbanBoardApp {
 		nextCreatedIndex: 1,
 		updatedAt:        time.Now().UTC(),
 		handledCalls:     map[string]struct{}{},
+		status:           "OpenAI Realtimeを初期化しています",
 	}
 }
 
 func (app *kanbanBoardApp) JoinConferenceRoom() error {
 	apiKey := strings.TrimSpace(os.Getenv("OPENAI_API_KEY"))
 	if apiKey == "" {
+		app.setRealtimeStatus("OpenAI Realtimeは無効です: OPENAI_API_KEYが設定されていません")
 		return fmt.Errorf("OPENAI_API_KEY is not configured")
 	}
 
@@ -196,12 +200,16 @@ func (app *kanbanBoardApp) JoinConferenceRoom() error {
 
 	peerConnection.OnConnectionStateChange(func(state webrtc.PeerConnectionState) {
 		log.Infof("OpenAI Realtime peer state changed: %s", state.String())
-		broadcastKanbanEvent("status", "OpenAI Realtime: "+state.String())
+		message := "OpenAI Realtime: " + state.String()
+		app.setRealtimeStatus(message)
+		broadcastKanbanEvent("status", message)
 	})
 	events.OnOpen(func() {
 		log.Infof("OpenAI Realtime event channel opened")
 		_ = app.SendEvent(app.sessionUpdateEvent())
-		broadcastKanbanEvent("status", "Kanban assistant is listening")
+		message := "Kanbanアシスタントが日本語の会議音声を聞いています"
+		app.setRealtimeStatus(message)
+		broadcastKanbanEvent("status", message)
 	})
 	events.OnMessage(func(message webrtc.DataChannelMessage) {
 		app.handleRealtimeEvent(message.Data)
@@ -210,7 +218,9 @@ func (app *kanbanBoardApp) JoinConferenceRoom() error {
 	go func() {
 		if err := app.connectRealtimePeer(apiKey, model); err != nil {
 			log.Errorf("Failed to connect OpenAI Realtime peer: %v", err)
-			broadcastKanbanEvent("status", "OpenAI Realtime disabled: "+err.Error())
+			message := "OpenAI Realtimeは無効です: " + err.Error()
+			app.setRealtimeStatus(message)
+			broadcastKanbanEvent("status", message)
 			_ = peerConnection.Close()
 			return
 		}
@@ -412,15 +422,15 @@ func (app *kanbanBoardApp) sessionConfig(model string) map[string]any {
 				},
 				"transcription": map[string]any{
 					"model":    "gpt-4o-mini-transcribe",
-					"language": "en",
+					"language": "ja",
 				},
 				"turn_detection": map[string]any{
 					"type":                "server_vad",
 					"threshold":           0.5,
 					"prefix_padding_ms":   300,
-					"silence_duration_ms": 200,
+					"silence_duration_ms": 500,
 					"create_response":     true,
-					"interrupt_response":  false,
+					"interrupt_response":  true,
 				},
 			},
 		},
@@ -460,26 +470,23 @@ func usesAdvancedCommandProfile(model string) bool {
 
 func (app *kanbanBoardApp) sessionInstructions() string {
 	return strings.Join([]string{
-		"You are a voice-operated Kanban board operator.",
-		"Listen to the user and decide whether they want to create a ticket, move a ticket between columns, add tags to a ticket, update a ticket, delete a ticket, or do nothing.",
+		"You are a Japanese voice-operated Kanban board operator for a meeting demo.",
+		"Listen primarily to Japanese meeting speech and decide whether the user wants to create a ticket, move a ticket between columns, add tags to a ticket, update a ticket, delete a ticket, or do nothing.",
 		"Use the board card ids exactly as provided when operating on existing tickets.",
-		"Users may say ticket, card, task, issue, or sticky note; treat those as Kanban cards.",
-		"Available columns are Backlog, In Progress, Blocked, and Done.",
-		"This is used during standups and meetings. Treat concrete first-person status updates as implicit board operations; do not wait for the user to say create a ticket.",
-		"If a user says they shipped, fixed, completed, closed, or finished work, move an existing related ticket to Done if one exists; otherwise create a concise Done ticket.",
-		"If a user says they started, began, picked up, or are working on something, move an existing related ticket to In Progress if one exists; otherwise create a concise In Progress ticket.",
-		"If a user says they are blocked, waiting on something, dependent on another team, or that work might slip, move or create the related ticket in Blocked and add blocked, dependency, or risk tags as appropriate.",
+		"Users may say チケット, カード, タスク, 課題, 付箋, 作業, or item; treat those as Kanban cards.",
+		"Internal column values are Backlog, In Progress, Blocked, and Done. Interpret 未着手, バックログ, 後回し, 保留 as Backlog; 進行中, 着手, 作業中, 始めた as In Progress; ブロック, 詰まっている, 依存, 待ち, リスク as Blocked; 完了, 終了, 対応済み, 出荷, リリース, クローズ as Done.",
+		"This is used during Japanese standups and customer demos. Treat concrete first-person status updates as implicit board operations; do not wait for the user to say create a ticket.",
+		"If a user says they completed, finished, shipped, released, closed, 対応しました, 完了しました, or 終わりました, move an existing related ticket to Done if one exists; otherwise create a concise Done ticket.",
+		"If a user says they started, began, picked up, 着手しました, 始めました, or 作業中です, move an existing related ticket to In Progress if one exists; otherwise create a concise In Progress ticket.",
+		"If a user says they are blocked, waiting, dependent on someone, blocked by a network issue, 詰まっています, 依存しています, 待ちです, or 遅れそうです, move or create the related ticket in Blocked and add short tags such as ブロック, 依存, リスク, or the named area.",
 		"Track meeting context across turns. If a follow-up sentence adds dependency, blocker, or schedule-risk context for the most recently discussed related card, update or move that existing ticket instead of creating a duplicate.",
-		"If a transcript includes a speaker label such as Sean:, do not include the label in the title; use it only as context for notes or tags when useful.",
-		"If a user asks to start, work on, pick up, or begin a ticket, move it to In Progress.",
-		"If a user asks to block, mark blocked, or note a dependency for a ticket, move it to Blocked and preserve the blocker details in notes.",
-		"If a user asks to ship, finish, complete, close, or mark done, move it to Done.",
-		"If a user asks to park, punt, defer, or move something back, move it to Backlog.",
-		"If a user asks to add a tag, call add_tags; do not replace existing tags.",
+		"If a transcript includes a speaker label such as 佐藤:, do not include the label in the title; use it only as context for notes or tags when useful.",
+		"Ticket titles and notes should be concise Japanese by default. Tags may be short Japanese labels or familiar ASCII labels such as Docker, API, WebRTC, or Ubuntu.",
+		"If the user asks to add a tag or label, call add_tags; do not replace existing tags.",
 		"If one transcript contains multiple status updates, call one tool for each board operation.",
 		"If the user asks for an operation or gives an implicit status update, call the relevant tool. Prefer tools over text replies.",
-		"If the user is only wrapping up, handing off, giving filler, or saying something like That's it from me, call do_nothing with a short reason.",
-		"If the user is not asking for a board operation and is not giving a concrete status update, call do_nothing with a short reason.",
+		"If the user is only wrapping up, handing off, saying thanks, checking audio, or giving filler such as 以上です, 大丈夫です, 聞こえますか, or よろしくお願いします, call do_nothing with a short Japanese reason.",
+		"If the user is not asking for a board operation and is not giving a concrete status update, call do_nothing with a short Japanese reason.",
 		"Do not narrate board operations aloud.",
 		fmt.Sprintf("Current Kanban board JSON: %s", app.boardContextJSON()),
 	}, " ")
@@ -497,12 +504,12 @@ func (app *kanbanBoardApp) boardContextJSON() string {
 func (app *kanbanBoardApp) kanbanTools() []map[string]any {
 	statusProperty := map[string]any{
 		"type":        "string",
-		"description": "Kanban column for the ticket.",
+		"description": "Internal Kanban column for the ticket. Use Backlog for 未着手/保留, In Progress for 進行中/着手, Blocked for ブロック/依存/待ち, and Done for 完了/終了.",
 		"enum":        []string{"Backlog", "In Progress", "Blocked", "Done"},
 	}
 	tagsProperty := map[string]any{
 		"type":        "array",
-		"description": "Short labels that capture people, area, state, or risk. Use blocked/dependency/risk tags for blockers when appropriate.",
+		"description": "Short Japanese or familiar ASCII labels that capture people, area, state, or risk. Use ブロック/依存/リスク tags for blockers when appropriate.",
 		"items":       map[string]any{"type": "string"},
 	}
 
@@ -510,12 +517,12 @@ func (app *kanbanBoardApp) kanbanTools() []map[string]any {
 		{
 			"type":        "function",
 			"name":        "create_ticket",
-			"description": "Create a new Kanban ticket/card for explicit requests or implicit meeting status updates such as shipped, started, or blocked work.",
+			"description": "Create a new Kanban ticket/card for explicit requests or implicit Japanese meeting status updates such as 完了, 着手, or ブロック.",
 			"parameters": map[string]any{
 				"type": "object",
 				"properties": map[string]any{
-					"title":  map[string]any{"type": "string", "description": "Concise title for the work, without speaker prefixes such as Sean:."},
-					"notes":  map[string]any{"type": "string", "description": "Useful context from the utterance, including blocker, dependency, or schedule-risk details."},
+					"title":  map[string]any{"type": "string", "description": "Concise Japanese title for the work, without speaker prefixes such as 佐藤:."},
+					"notes":  map[string]any{"type": "string", "description": "Useful Japanese context from the utterance, including blocker, dependency, or schedule-risk details."},
 					"tags":   tagsProperty,
 					"status": statusProperty,
 				},
@@ -526,7 +533,7 @@ func (app *kanbanBoardApp) kanbanTools() []map[string]any {
 		{
 			"type":        "function",
 			"name":        "move_ticket",
-			"description": "Move an existing Kanban ticket/card to another column, including Blocked when work is waiting on a dependency.",
+			"description": "Move an existing Kanban ticket/card to another internal column, including Blocked when work is waiting on a dependency.",
 			"parameters": map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -554,7 +561,7 @@ func (app *kanbanBoardApp) kanbanTools() []map[string]any {
 		{
 			"type":        "function",
 			"name":        "update_ticket",
-			"description": "Update the title or notes of an existing Kanban ticket/card. Use this to merge follow-up standup details, dependency details, or slip-risk context into the existing notes.",
+			"description": "Update the title or notes of an existing Kanban ticket/card. Use concise Japanese and merge follow-up standup details, dependency details, or slip-risk context into the existing notes.",
 			"parameters": map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -582,7 +589,7 @@ func (app *kanbanBoardApp) kanbanTools() []map[string]any {
 		{
 			"type":        "function",
 			"name":        "do_nothing",
-			"description": "Use this when the user is not asking to operate on the Kanban board, is only wrapping up, or says a handoff phrase like That's it from me.",
+			"description": "Use this when the user is not asking to operate on the Kanban board, is only wrapping up, testing audio, or says a handoff phrase like 以上です.",
 			"parameters": map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -606,6 +613,16 @@ func (app *kanbanBoardApp) handleRealtimeEvent(raw []byte) {
 	case "error":
 		if event.Error != nil {
 			log.Errorf("OpenAI Realtime error code=%s message=%s", event.Error.Code, event.Error.Message)
+			if event.Error.Code == activeResponseErrorCode {
+				message := "前のRealtime応答をキャンセルして復旧しています"
+				app.setRealtimeStatus(message)
+				broadcastKanbanEvent("status", message)
+				if err := app.SendEvent(map[string]any{"type": "response.cancel"}); err != nil {
+					log.Errorf("Failed to cancel active Realtime response: %v", err)
+				}
+				return
+			}
+
 			broadcastKanbanEvent("status", event.Error.Message)
 		}
 	case "response.output_item.done":
@@ -871,6 +888,23 @@ func (app *kanbanBoardApp) snapshotState() kanbanBoardState {
 	}
 
 	return state
+}
+
+func (app *kanbanBoardApp) realtimeStatusMessage() string {
+	app.mu.Lock()
+	defer app.mu.Unlock()
+
+	if strings.TrimSpace(app.status) == "" {
+		return "会議ルームに接続しました"
+	}
+
+	return app.status
+}
+
+func (app *kanbanBoardApp) setRealtimeStatus(status string) {
+	app.mu.Lock()
+	app.status = status
+	app.mu.Unlock()
 }
 
 func (app *kanbanBoardApp) createCardIDLocked() string {

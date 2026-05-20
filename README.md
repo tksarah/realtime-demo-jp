@@ -1,116 +1,115 @@
-# Realtime Meeting Assistant Demo
+# Realtime 2 日本語Kanbanミーティングアシスタント
 
 [![MIT License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 ![Go](https://img.shields.io/badge/Built_with-Go-blue)
 ![WebRTC](https://img.shields.io/badge/Uses-WebRTC-blueviolet)
 ![OpenAI API](https://img.shields.io/badge/Powered_by-OpenAI_API-orange)
 
-This demo showcases how to use the [OpenAI Realtime API](https://platform.openai.com/docs/guides/realtime) to interact through voice with a Kanban board during a standup. Multiple users can join the same WebRTC room and update the shared board with natural voice.
+このデモは、OpenAI Realtime API と `gpt-realtime-2` を使い、日本語の会議音声でKanbanボードを更新するミーティングアシスタントです。複数の参加者が同じWebRTCルームに入り、会議中の「着手しました」「ブロックされています」「完了しました」といった発話をもとに、共有ボードがリアルタイムに更新されます。
 
-It is implemented as a Go application using Pion WebRTC, Gorilla WebSocket, Opus audio encoding/decoding, and the [Realtime + WebRTC integration](https://developers.openai.com/api/docs/guides/realtime-webrtc/). The server mixes participant audio, sends it to an OpenAI Realtime peer, and uses [function calling](https://developers.openai.com/api/docs/guides/realtime-conversations/) to trigger board updates.
+実装はGoアプリケーションです。Pion WebRTC、Gorilla WebSocket、Opusのエンコード/デコード、Realtime APIのWebRTC接続、Function callingを使っています。サーバーは参加者の音声をミックスしてOpenAI Realtime peerへ送り、モデルの関数呼び出しでKanbanカードを作成・移動・更新します。
 
 ![screenshot](./public/screenshot.png)
 
 > [!IMPORTANT]
-> This demo does not include built-in authentication or access control. While the server is running, anyone who can reach the app URL can join and access the meeting room.
+> このデモには認証やアクセス制御が組み込まれていません。サーバーが起動している間、アプリURLに到達できる人は誰でも会議ルームに参加できます。公開ネットワークではそのまま使わないでください。
 
-## How to use
+## Dockerで起動する
 
-### Running the application
+デモ環境はUbuntuベースの単一Dockerコンテナを想定しています。
 
-1. **Set up the OpenAI API:**
+1. OpenAI APIキーを用意します。
 
-   - If you're new to the OpenAI API, [sign up for an account](https://platform.openai.com/signup).
-   - Follow the [Quickstart](https://platform.openai.com/docs/quickstart) to retrieve your API key.
+   - OpenAI APIを初めて使う場合は、[OpenAI Platform](https://platform.openai.com/) でアカウントとAPIキーを準備してください。
+   - サーバーは環境変数 `OPENAI_API_KEY` を直接読みます。`.env` ファイルは自動では読み込みません。
 
-2. **Clone the Repository:**
-
-   ```bash
-   git clone https://github.com/openai/openai-realtime-meeting-assistant.git
-   ```
-
-3. **Set your API key:**
-
-   Export `OPENAI_API_KEY` in the shell where you start the server:
+2. Dockerイメージをビルドします。
 
    ```bash
-   export OPENAI_API_KEY=<your_api_key>
+   docker build -t realtime-meeting-assistant-ja .
    ```
 
-   The server reads environment variables directly. A `.env` file is not loaded automatically.
-
-4. **Install dependencies:**
-
-   You need Go 1.24 or newer and the Opus library available through `pkg-config`.
+3. コンテナを起動します。
 
    ```bash
-   brew install opus pkg-config
+   docker run --rm -p 3000:3000 \
+     -e OPENAI_API_KEY=<your_api_key> \
+     realtime-meeting-assistant-ja
    ```
 
-5. **Run the app:**
+4. ブラウザで [http://localhost:3000](http://localhost:3000) を開きます。
 
-   ```bash
-   go run .
-   ```
+### Docker環境変数
 
-   The app will be available at [http://localhost:3000](http://localhost:3000).
+- `OPENAI_API_KEY`: 必須。OpenAI APIキーです。未設定の場合も画面は開きますが、音声によるKanban更新は無効になります。
+- `OPENAI_REALTIME_MODEL`: 任意。既定値は `gpt-realtime-2` です。
+- `PION_NAT1TO1_IP`: 任意。NAT配下や外部公開デモで、Pion WebRTCの1:1 NAT IPを明示したい場合に設定します。
 
-   To use another port:
+アプリはコンテナ内で `:3000` にバインドします。ホスト側のポートを変えたい場合は、`-p 8080:3000` のように指定してください。
 
-   ```bash
-   go run . -addr :8080
-   ```
+## デモの進め方
 
-### Start a session
+1. [http://localhost:3000](http://localhost:3000) を開きます。
+2. **ルームに参加** を押します。
+3. ブラウザのカメラ・マイク許可を承認します。
+4. 日本語でボード上の作業状況を話します。
+5. 同じURLを別タブや別端末で開くと、別参加者として同じ会議ルームに入れます。
+6. 終了時は **退出** を押すと、そのブラウザのメディアトラックを停止します。
 
-When the server starts, it creates the OpenAI Realtime peer if `OPENAI_API_KEY` is configured. If the key is missing or the Realtime connection fails, the browser room still loads, but the Kanban assistant will not listen or update cards.
+ヘッドホンの利用を推奨します。スピーカー音量が大きいと、会議音声のミックスにエコーが入り、意図しないボード更新として解釈されることがあります。
 
-1. Open [http://localhost:3000](http://localhost:3000).
-2. Click **Join room**.
-3. Allow camera and microphone access.
-4. Speak naturally about the work on the board. The mixed room audio is sent to the Realtime assistant, and board changes are broadcast to everyone in the room.
-5. Open the same URL in another browser tab or on another device to join as another participant.
-6. Click **Leave** to disconnect that browser from the room and stop its local media tracks.
+### 日本語発話例
 
-## Demo flow
+初期状態では、デモ向けのKanbanカードが **未着手** 列に入っています。例えば次のように話してください。
 
-**Use headphones or keep speaker volume low to avoid echo. Background audio can be picked up by the meeting mix and interpreted as board updates.**
+1. 「顧客デモ環境の準備を始めました。」
+2. 「音声認識の精度確認がネットワーク問題でブロックされています。」
+3. 「Docker配布手順の整備は完了しました。」
+4. 「議事録共有の自動化にリスクタグを追加してください。」
+5. 「会議中のアクションアイテム整理に、担当者確認が必要というメモを追加してください。」
+6. 「新しく、デモ後アンケートの集計タスクを作ってください。」
 
-The demo starts with a few WebRTC-related Kanban cards in the Backlog column. Try saying:
+カード移動はアニメーションで表示され、完了時には演出が出ます。メモ更新時には短いプレビューが表示されます。
 
-1. "I started the ICE restart handling ticket."
-2. "The DTLS cleanup work is blocked on a transport shutdown issue."
-3. "We shipped the RTP HEVC packetizer."
-4. "Create a ticket to add subscription controls for simulcast forwarding."
-5. "Add the bandwidth tag to the simulcast card."
-6. "Delete the packet retransmission buffer ticket."
+## アシスタントの動作
 
-The board should update in place. Card moves animate, completed work triggers confetti, and note updates can show a short comment preview.
+Realtime 2のアシスタントは、日本語の会議発話をKanban操作として解釈します。
 
-### Configured interactions
+- 明示的な依頼や具体的な進捗報告からカードを作成します。
+- 「始めました」「作業中です」は **進行中** に移動します。
+- 「ブロックされています」「依存しています」「待ちです」は **ブロック** に移動し、必要に応じてタグやメモを追加します。
+- 「完了しました」「対応済みです」「リリースしました」は **完了** に移動します。
+- タグ追加では既存タグを残します。
+- 会議の相づち、締めの挨拶、音声確認など、ボード操作ではない発話は無視します。
 
-The assistant is configured as a voice-operated Kanban board operator. It can:
+内部APIでは既存実装との互換性のため、列名は `Backlog`、`In Progress`、`Blocked`、`Done` のまま保持しています。ブラウザUIではそれぞれ **未着手**、**進行中**、**ブロック**、**完了** として表示します。
 
-- Create tickets from explicit requests or concrete standup updates.
-- Move existing tickets between **Backlog**, **In Progress**, **Blocked**, and **Done**.
-- Add tags without replacing existing tags.
-- Update ticket titles or notes when follow-up context arrives.
-- Delete tickets by request.
-- Ignore filler, handoffs, or wrap-up phrases when no board operation is needed.
+## ローカルGo実行
 
-For more details about the instructions and tools used by the model, see `kanban.go`.
+Dockerを使わずにUbuntu上で直接起動する場合は、Go 1.24以上、`pkg-config`、Opus開発ライブラリが必要です。
 
-## Customization
+```bash
+sudo apt-get update
+sudo apt-get install -y build-essential pkg-config libopus-dev
+export OPENAI_API_KEY=<your_api_key>
+go run .
+```
 
-You can update:
+別ポートで起動する場合:
 
-- The initial cards in `initialKanbanBoardCards` in `kanban.go`.
-- The Realtime instructions in `sessionInstructions` in `kanban.go`.
-- The tools exposed to the model in `kanbanTools` in `kanban.go`.
-- The default Realtime model by setting `OPENAI_REALTIME_MODEL`; otherwise the app uses `gpt-realtime-2`.
-- The browser UI in `index.html`.
-- The HTTP bind address with the `-addr` flag in `main.go`.
+```bash
+go run . -addr :8080
+```
 
-## License
+## カスタマイズ
 
-This project is licensed under the MIT License. See the LICENSE file for details.
+- 初期カード: `initialKanbanBoardCards` in `kanban.go`
+- Realtime 2への指示: `sessionInstructions` in `kanban.go`
+- モデルへ公開する関数: `kanbanTools` in `kanban.go`
+- 既定Realtimeモデル: `OPENAI_REALTIME_MODEL`。未設定時は `gpt-realtime-2`
+- ブラウザUI: `index.html`
+- HTTPバインドアドレス: `main.go` の `-addr`
+
+## ライセンス
+
+このプロジェクトはMITライセンスです。詳細は [LICENSE](LICENSE) を参照してください。

@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="en">
+<html lang="ja">
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Realtime Kanban Meeting Assistant</title>
+    <title>Realtime 2 ミーティングアシスタント</title>
     <style>
       :root {
         color-scheme: dark;
@@ -77,6 +77,7 @@
         font-weight: 600;
         min-width: 96px;
         padding: 10px 16px;
+        white-space: nowrap;
       }
 
       button.primary {
@@ -208,6 +209,7 @@
       .column h2 {
         font-size: 14px;
         line-height: 1.3;
+        overflow-wrap: anywhere;
       }
 
       .count {
@@ -233,6 +235,7 @@
         padding: 11px;
         background: #fbfcfe;
         cursor: pointer;
+        overflow-wrap: anywhere;
       }
 
       .card:focus-visible {
@@ -249,6 +252,7 @@
 
       .card-heading strong {
         min-width: 0;
+        line-height: 1.45;
         overflow-wrap: anywhere;
       }
 
@@ -393,6 +397,7 @@
         color: #3c4043;
         font-size: 13px;
         line-height: 1.4;
+        overflow-wrap: anywhere;
         white-space: pre-wrap;
       }
 
@@ -662,34 +667,34 @@
       <header class="topbar">
         <span class="presenting-pill" aria-hidden="true">K</span>
         <div>
-          <h1>Realtime Kanban Meeting Assistant</h1>
-          <p class="status" id="status">Not connected</p>
+          <h1>Realtime 2 ミーティングアシスタント</h1>
+          <p class="status" id="status">未接続</p>
         </div>
       </header>
 
       <div class="workspace">
-        <section class="presentation-tile video-tile" aria-label="Presented Kanban board">
+        <section class="presentation-tile video-tile" aria-label="表示中のKanbanボード">
           <div class="board-surface">
-            <section id="board" class="board" aria-label="Kanban board"></section>
+            <section id="board" class="board" aria-label="Kanbanボード"></section>
           </div>
-          <span class="video-label">Kanban board</span>
+          <span class="video-label">Kanbanボード</span>
         </section>
 
-        <aside class="video-rail" aria-label="Conference videos">
+        <aside class="video-rail" aria-label="会議ビデオ">
           <div id="videoStack" class="video-stack">
             <div class="video-tile">
               <video id="localVideo" autoplay muted playsinline></video>
-              <span class="video-label">You</span>
+              <span class="video-label">自分</span>
             </div>
           </div>
         </aside>
       </div>
 
       <footer class="meeting-bar">
-        <p id="log" class="log" aria-live="polite">Team meeting</p>
+        <p id="log" class="log" aria-live="polite">日本語ミーティングデモ</p>
         <div class="controls">
-          <button id="join" class="primary" type="button">Join room</button>
-          <button id="leave" type="button" disabled>Leave</button>
+          <button id="join" class="primary" type="button">ルームに参加</button>
+          <button id="leave" type="button" disabled>退出</button>
         </div>
         <span aria-hidden="true"></span>
       </footer>
@@ -700,6 +705,20 @@
 
     <script>
       const statuses = ['Backlog', 'In Progress', 'Blocked', 'Done']
+      const statusLabels = {
+        Backlog: '未着手',
+        'In Progress': '進行中',
+        Blocked: 'ブロック',
+        Done: '完了'
+      }
+      const detailLabels = {
+        status: '状態',
+        cardId: 'カードID',
+        owner: '担当',
+        tags: 'タグ',
+        notes: 'メモ',
+        latestComment: '最新コメント'
+      }
       const boardEl = document.getElementById('board')
       const statusEl = document.getElementById('status')
       const logEl = document.getElementById('log')
@@ -738,7 +757,7 @@
 
       async function joinRoom() {
         joinButton.disabled = true
-        setStatus('Requesting camera and microphone')
+        setStatus('カメラとマイクの許可を待っています')
 
         try {
           localStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true })
@@ -753,7 +772,7 @@
             ws.send(JSON.stringify({ event: 'candidate', data: JSON.stringify(event.candidate) }))
           }
           pc.onconnectionstatechange = () => {
-            setStatus(`Conference connection: ${pc.connectionState}`)
+            setStatus(`会議接続: ${connectionStateLabel(pc.connectionState)}`)
             if (['failed', 'closed', 'disconnected'].includes(pc.connectionState)) {
               leaveRoom()
             }
@@ -765,11 +784,11 @@
           ws = new WebSocket(`${scheme}://${window.location.host}/websocket`)
           ws.onopen = () => {
             leaveButton.disabled = false
-            setStatus('Connected')
+            setStatus('接続済み')
           }
           ws.onmessage = event => handleSignal(JSON.parse(event.data))
           ws.onclose = () => leaveRoom()
-          ws.onerror = () => setLog('WebSocket error')
+          ws.onerror = () => setLog('WebSocketエラー')
         } catch (error) {
           setLog(error.message || String(error))
           leaveRoom()
@@ -834,7 +853,7 @@
 
         const label = document.createElement('span')
         label.className = 'video-label'
-        label.textContent = 'Participant'
+        label.textContent = '参加者'
 
         tile.append(video, label)
         videoStack.appendChild(tile)
@@ -851,11 +870,11 @@
           const columnCards = cards.filter(card => card.status === status)
           const column = document.createElement('section')
           column.className = 'column'
-          column.setAttribute('aria-label', `${status} cards`)
+          column.setAttribute('aria-label', `${statusLabel(status)}のカード`)
 
           const header = document.createElement('header')
           const title = document.createElement('h2')
-          title.textContent = status
+          title.textContent = statusLabel(status)
           const count = document.createElement('span')
           count.className = 'count'
           count.textContent = String(columnCards.length)
@@ -866,7 +885,7 @@
           if (columnCards.length === 0) {
             const empty = document.createElement('div')
             empty.className = 'empty'
-            empty.textContent = 'Empty'
+            empty.textContent = 'カードなし'
             stack.appendChild(empty)
           } else {
             stack.append(...columnCards.map(card => renderCard(
@@ -886,7 +905,7 @@
         article.className = 'card'
         article.tabIndex = 0
         article.setAttribute('role', 'button')
-        article.setAttribute('aria-label', `Open card details for ${card.title || 'untitled card'}`)
+        article.setAttribute('aria-label', `${card.title || '無題のカード'}の詳細を開く`)
         article.addEventListener('click', () => showCardDetail(card))
         article.addEventListener('keydown', event => {
           if (event.key === 'Enter' || event.key === ' ') {
@@ -915,7 +934,7 @@
         if (card.tags?.length > 0) {
           const tags = document.createElement('ul')
           tags.className = 'tags'
-          tags.setAttribute('aria-label', `${card.title} tags`)
+          tags.setAttribute('aria-label', `${card.title}のタグ`)
           tags.append(...card.tags.map(tag => {
             const item = document.createElement('li')
             const colors = tagColors(tag)
@@ -934,22 +953,22 @@
         const owner = cardOwner(card)
         const avatar = document.createElement('span')
         avatar.className = `owner-avatar${options.large ? ' large' : ''}`
-        avatar.title = `Owner: ${owner.name}`
-        avatar.setAttribute('aria-label', `Owner: ${owner.name}`)
+        avatar.title = `担当: ${owner.name}`
+        avatar.setAttribute('aria-label', `担当: ${owner.name}`)
         avatar.appendChild(renderIdenticon(owner.name))
         return avatar
       }
 
       function cardOwner(card) {
         const owners = [
-          'Avery Chen',
-          'Blake Stone',
-          'Casey Morgan',
-          'Dana Patel',
-          'Emery Brooks',
-          'Finley Rao',
-          'Harper Kim',
-          'Jordan Lee'
+          '佐藤 葵',
+          '鈴木 蓮',
+          '高橋 美咲',
+          '田中 悠',
+          '伊藤 真央',
+          '渡辺 陽菜',
+          '山本 海斗',
+          '中村 結衣'
         ]
         const seed = String(card?.id || card?.title || 'kanban-card')
         const hash = hashString(seed)
@@ -1026,7 +1045,7 @@
         panel.className = 'card-detail'
         panel.setAttribute('role', 'dialog')
         panel.setAttribute('aria-modal', 'true')
-        panel.setAttribute('aria-label', `Card details for ${card.title || 'untitled card'}`)
+        panel.setAttribute('aria-label', `${card.title || '無題のカード'}の詳細`)
 
         const header = document.createElement('header')
         header.className = 'card-detail-header'
@@ -1034,16 +1053,16 @@
         const titleGroup = document.createElement('div')
         titleGroup.className = 'card-detail-title'
         const title = document.createElement('strong')
-        title.textContent = card.title || 'Untitled card'
+        title.textContent = card.title || '無題のカード'
         const ownerText = document.createElement('span')
         ownerText.className = 'card-detail-owner'
-        ownerText.textContent = `Owner: ${owner.name}`
+        ownerText.textContent = `担当: ${owner.name}`
         titleGroup.append(title, ownerText)
 
         const closeButton = document.createElement('button')
         closeButton.className = 'card-detail-close'
         closeButton.type = 'button'
-        closeButton.setAttribute('aria-label', 'Close card details')
+        closeButton.setAttribute('aria-label', 'カード詳細を閉じる')
         closeButton.textContent = 'x'
         closeButton.addEventListener('click', closeCardDetail)
 
@@ -1051,11 +1070,11 @@
 
         const details = document.createElement('div')
         details.className = 'comment-preview-details'
-        details.appendChild(renderPreviewDetail('Status', card.status || 'Unassigned'))
-        details.appendChild(renderPreviewDetail('Card ID', card.id || 'No card id'))
-        details.appendChild(renderPreviewDetail('Owner', owner.name))
-        details.appendChild(renderPreviewDetail('Tags', card.tags?.length > 0 ? renderTagList(card) : 'No tags'))
-        details.appendChild(renderPreviewDetail('Notes', card.notes || 'No notes yet.'))
+        details.appendChild(renderPreviewDetail(detailLabels.status, statusLabel(card.status) || '未割り当て'))
+        details.appendChild(renderPreviewDetail(detailLabels.cardId, card.id || 'カードIDなし'))
+        details.appendChild(renderPreviewDetail(detailLabels.owner, owner.name))
+        details.appendChild(renderPreviewDetail(detailLabels.tags, card.tags?.length > 0 ? renderTagList(card) : 'タグなし'))
+        details.appendChild(renderPreviewDetail(detailLabels.notes, card.notes || 'メモはまだありません。'))
 
         panel.append(header, details)
         cardDetailRegion.replaceChildren(panel)
@@ -1071,7 +1090,7 @@
       function renderTagList(card) {
         const tags = document.createElement('ul')
         tags.className = 'tags'
-        tags.setAttribute('aria-label', `${card.title || 'Card'} tags`)
+        tags.setAttribute('aria-label', `${card.title || 'カード'}のタグ`)
         tags.append(...(card.tags || []).map(tag => {
           const item = document.createElement('li')
           const colors = tagColors(tag)
@@ -1096,7 +1115,7 @@
           const previousCard = cardSnapshots.get(card.id)
           if (!previousCard) {
             if (shouldToast) {
-              messages.push(`Created "${card.title}" in ${card.status}`)
+              messages.push(`「${card.title}」を${statusLabel(card.status)}に作成しました`)
             }
             cardSnapshots.set(card.id, cardSnapshot(card))
             continue
@@ -1108,26 +1127,26 @@
               completed.add(card.id)
             }
             if (shouldToast) {
-              messages.push(`Moved "${card.title}" to ${card.status}`)
+              messages.push(`「${card.title}」を${statusLabel(card.status)}へ移動しました`)
             }
           }
 
           if (previousCard.title !== card.title) {
             if (shouldToast) {
-              messages.push(`Renamed "${previousCard.title}" to "${card.title}"`)
+              messages.push(`「${previousCard.title}」を「${card.title}」に変更しました`)
             }
           }
 
           if (!sameTags(previousCard.tags, card.tags || [])) {
             if (shouldToast) {
-              messages.push(`Updated tags on "${card.title}"`)
+              messages.push(`「${card.title}」のタグを更新しました`)
             }
           }
 
           if (previousCard.notes !== (card.notes || '')) {
             if (shouldToast) {
               const comment = addedComment(previousCard.notes, card.notes || '')
-              messages.push(comment ? `Added comment to "${card.title}"` : `Updated "${card.title}"`)
+              messages.push(comment ? `「${card.title}」にコメントを追加しました` : `「${card.title}」を更新しました`)
               if (comment) {
                 commentPreviews.push({ card: cardSnapshot(card), comment })
               }
@@ -1140,7 +1159,7 @@
         for (const [cardId, previousCard] of cardSnapshots.entries()) {
           if (!nextIds.has(cardId)) {
             if (shouldToast) {
-              messages.push(`Deleted "${previousCard.title}"`)
+              messages.push(`「${previousCard.title}」を削除しました`)
             }
             cardSnapshots.delete(cardId)
           }
@@ -1205,32 +1224,32 @@
 
         const panel = document.createElement('article')
         panel.className = 'comment-preview'
-        panel.setAttribute('aria-label', `Card details for ${preview.card.title}`)
+        panel.setAttribute('aria-label', `${preview.card.title}の詳細`)
 
         const meta = document.createElement('span')
         meta.className = 'comment-preview-meta'
-        meta.textContent = `${preview.card.status || 'Card'} card`
+        meta.textContent = `${statusLabel(preview.card.status) || 'カード'}のカード`
 
         const title = document.createElement('strong')
         title.className = 'comment-preview-title'
-        title.textContent = preview.card.title || 'Untitled card'
+        title.textContent = preview.card.title || '無題のカード'
 
         const details = document.createElement('div')
         details.className = 'comment-preview-details'
 
-        details.appendChild(renderPreviewDetail('Status', preview.card.status || 'Unassigned'))
-        details.appendChild(renderPreviewDetail('Card ID', preview.card.id || 'No card id'))
-        details.appendChild(renderPreviewDetail('Owner', cardOwner(preview.card).name))
+        details.appendChild(renderPreviewDetail(detailLabels.status, statusLabel(preview.card.status) || '未割り当て'))
+        details.appendChild(renderPreviewDetail(detailLabels.cardId, preview.card.id || 'カードIDなし'))
+        details.appendChild(renderPreviewDetail(detailLabels.owner, cardOwner(preview.card).name))
         if (preview.card.tags?.length > 0) {
-          details.appendChild(renderPreviewDetail('Tags', renderTagList(preview.card)))
+          details.appendChild(renderPreviewDetail(detailLabels.tags, renderTagList(preview.card)))
         } else {
-          details.appendChild(renderPreviewDetail('Tags', 'No tags'))
+          details.appendChild(renderPreviewDetail(detailLabels.tags, 'タグなし'))
         }
-        details.appendChild(renderPreviewDetail('Notes', preview.card.notes || 'No notes yet.'))
+        details.appendChild(renderPreviewDetail(detailLabels.notes, preview.card.notes || 'メモはまだありません。'))
 
         const latest = document.createElement('div')
         latest.className = 'comment-preview-latest'
-        latest.appendChild(renderPreviewDetail('Latest comment', preview.comment))
+        latest.appendChild(renderPreviewDetail(detailLabels.latestComment, preview.comment))
 
         const previewHeader = document.createElement('div')
         previewHeader.className = 'card-detail-header'
@@ -1238,7 +1257,7 @@
         previewTitle.className = 'card-detail-title'
         const ownerText = document.createElement('span')
         ownerText.className = 'card-detail-owner'
-        ownerText.textContent = `Owner: ${cardOwner(preview.card).name}`
+        ownerText.textContent = `担当: ${cardOwner(preview.card).name}`
         previewTitle.append(title, ownerText)
         previewHeader.append(renderOwnerAvatar(preview.card, { large: true }), previewTitle)
 
@@ -1338,7 +1357,7 @@
 
         remoteElements.forEach(tile => tile.remove())
         remoteElements.clear()
-        setStatus('Not connected')
+        setStatus('未接続')
       }
 
       function setStatus(message) {
@@ -1347,6 +1366,21 @@
 
       function setLog(message) {
         logEl.textContent = message
+      }
+
+      function statusLabel(status) {
+        return statusLabels[status] || status || ''
+      }
+
+      function connectionStateLabel(state) {
+        return {
+          new: '新規',
+          connecting: '接続中',
+          connected: '接続済み',
+          disconnected: '切断',
+          failed: '失敗',
+          closed: '終了'
+        }[state] || state
       }
     </script>
   </body>

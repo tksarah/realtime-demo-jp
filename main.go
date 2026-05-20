@@ -344,7 +344,7 @@ func websocketHandler(w http.ResponseWriter, r *http.Request) { // nolint
 	if err := sendKanbanEvent(c, "board", kanbanApp.snapshotState()); err != nil {
 		log.Errorf("Failed to send Kanban board state: %v", err)
 	}
-	if err := sendKanbanEvent(c, "status", "Connected to conference room"); err != nil {
+	if err := sendKanbanEvent(c, "status", kanbanApp.realtimeStatusMessage()); err != nil {
 		log.Errorf("Failed to send Kanban status: %v", err)
 	}
 
@@ -439,6 +439,15 @@ func websocketHandler(w http.ResponseWriter, r *http.Request) { // nolint
 	for {
 		_, raw, err := c.ReadMessage()
 		if err != nil {
+			if websocket.IsCloseError(err,
+				websocket.CloseNormalClosure,
+				websocket.CloseGoingAway,
+				websocket.CloseNoStatusReceived,
+			) {
+				log.Infof("Websocket client disconnected: %v", err)
+				return
+			}
+
 			log.Errorf("Failed to read message: %v", err)
 
 			return

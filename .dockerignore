@@ -1,0 +1,6 @@
+.git
+.DS_Store
+*.test
+openai-realtime-meeting-assistant
+Dockerfile
+README.md
